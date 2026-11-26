@@ -108,7 +108,7 @@ function VisitaOperacionalContent() {
   const [finalizando, setFinalizando] = useState(false);
 
   // Modais operacionais
-  const [posicaoRegistro, setPosicaoRegistro] = useState<{ latitude: number; longitude: number; precisao: number | null } | null>(null);
+  const [posicaoRegistro, setPosicaoRegistro] = useState<{ latitude: number | null; longitude: number | null; precisao: number | null } | null>(null);
   const [registroEditando, setRegistroEditando] = useState<RegistroCampo | null>(null);
   const [marcadorSelecionado, setMarcadorSelecionado] = useState<RegistroCampo | null>(null);
   const [modalExcluidosAberto, setModalExcluidosAberto] = useState(false);
@@ -207,16 +207,6 @@ function VisitaOperacionalContent() {
 
   const handleAbrirNovoRegistro = () => {
     if (visita?.status !== 'em_andamento' || finalizando) return;
-    if (userLat === null || userLng === null) {
-      if (gpsDenied) {
-        alert(
-          'Acesso à localização negado. Habilite a permissão de GPS no navegador para registrar pontos de campo georreferenciados.'
-        );
-      } else {
-        alert('Aguardando sincronização do sinal de GPS. Tente novamente em instantes.');
-      }
-      return;
-    }
     setPosicaoRegistro({ latitude: userLat, longitude: userLng, precisao: userAccuracy });
   };
 

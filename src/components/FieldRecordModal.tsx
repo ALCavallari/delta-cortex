@@ -18,10 +18,9 @@ import {
   GravidadeOcorrencia,
   RegistroCampo,
   Fotografia,
-  CoordenadasUTM,
   Visita,
 } from '@/types';
-import { converterParaUTM } from '@/services/utm';
+import { camposDaPosicao, posicaoInicialRegistro, resolverLocalizacaoRegistro } from '@/services/localizacaoRegistroCampo';
 import { aplicarEstampaFoto } from '@/services/photoStamper';
 import { RegistroCampoRepository } from '@/services/repositoriosOperacionais';
 import { useUsuarioId } from '@/components/auth/PerfilContext';
@@ -31,8 +30,8 @@ interface FieldRecordModalProps {
   onClose: () => void;
   visita: Visita;
   registro?: RegistroCampo;
-  capturedLat: number;
-  capturedLng: number;
+  capturedLat: number | null;
+  capturedLng: number | null;
   capturedAccuracy: number | null;
   onRecordSaved: (registro: RegistroCampo) => void;
 }
@@ -60,28 +59,17 @@ export function FieldRecordModal({
   const [processandoFoto, setProcessandoFoto] = useState(false);
   const [fotoVisualizando, setFotoVisualizando] = useState<string | null>(null);
 
-  const [latitude, setLatitude] = useState(String(capturedLat));
-  const [longitude, setLongitude] = useState(String(capturedLng));
-  const latEstavel = latitude.trim() ? Number(latitude.replace(',', '.')) : NaN;
-  const lngEstavel = longitude.trim() ? Number(longitude.replace(',', '.')) : NaN;
-  const posicaoAlterada = latEstavel !== capturedLat || lngEstavel !== capturedLng;
-  const precisaoEstavel = posicaoAlterada ? null : capturedAccuracy;
-  const utmEstavel = React.useMemo<CoordenadasUTM | null>(() => {
-    if (registro && !posicaoAlterada) {
-      return {
-        zona: registro.utmZona, hemisferio: registro.utmHemisferio, easting: registro.utmEasting,
-        northing: registro.utmNorthing, referenciaGeodesica: registro.referenciaGeodesica,
-        formatado: `Zona ${registro.utmZona}${registro.utmHemisferio} · E: ${registro.utmEasting} m · N: ${registro.utmNorthing} m`,
-      };
-    }
-    if (!Number.isFinite(latEstavel) || !Number.isFinite(lngEstavel) ||
-      latEstavel < -80 || latEstavel > 84 || Math.abs(lngEstavel) > 180) return null;
-    try {
-      return converterParaUTM(latEstavel, lngEstavel, false, 'SIRGAS 2000');
-    } catch {
-      return null;
-    }
-  }, [registro, posicaoAlterada, latEstavel, lngEstavel]);
+  const [posicaoInicial] = useState(() => posicaoInicialRegistro(capturedLat, capturedLng, registro));
+  const [localizacaoManual, setLocalizacaoManual] = useState(!!registro);
+  const [camposUTM, setCamposUTM] = useState(() => camposDaPosicao(posicaoInicial));
+  const localizacao = React.useMemo(() => resolverLocalizacaoRegistro(localizacaoManual, camposUTM, posicaoInicial),
+    [localizacaoManual, camposUTM, posicaoInicial]);
+  const latEstavel = localizacao.posicao?.latitude;
+  const lngEstavel = localizacao.posicao?.longitude;
+  const utmEstavel = localizacao.posicao?.utm;
+  const posicaoAlterada = !!localizacao.posicao &&
+    (latEstavel !== posicaoInicial?.latitude || lngEstavel !== posicaoInicial?.longitude);
+  const precisaoEstavel = posicaoAlterada || (localizacaoManual && !registro) ? null : capturedAccuracy;
   const [momentoAbertura] = useState(() => registro ? new Date(registro.registradoEm) : new Date());
 
   // Estados de controle
@@ -112,9 +100,7 @@ export function FieldRecordModal({
 
     try {
       setProcessandoFoto(true);
-      const utmFoto = utmEstavel.referenciaGeodesica === 'SIRGAS 2000'
-        ? utmEstavel
-        : converterParaUTM(latEstavel, lngEstavel, false, 'SIRGAS 2000');
+      const utmFoto = utmEstavel;
 
       const clienteProjetoStr = visita.identificacaoProjeto
         ? `${visita.clienteNome} (${visita.identificacaoProjeto})`
@@ -180,9 +166,7 @@ export function FieldRecordModal({
 
     // Coordenadas válidas são estritamente obrigatórias
     if (!utmEstavel) {
-      novosErros.coordenadas = registro
-        ? 'Informe uma latitude e uma longitude válidas para a projeção UTM.'
-        : 'Não foi possível obter uma coordenada geográfica válida do GPS.';
+      novosErros.coordenadas = localizacao.erro;
     }
 
     setErros(novosErros);
@@ -191,7 +175,7 @@ export function FieldRecordModal({
 
   const handleRegistrar = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (salvando || processandoFoto || !validar() || !utmEstavel) return;
+    if (salvando || processandoFoto || !validar() || !utmEstavel || !localizacao.posicao) return;
     setErroGeral(null);
     try {
       setSalvando(true);
@@ -216,8 +200,8 @@ export function FieldRecordModal({
         meio,
         descricao: descricao.trim(),
         gravidade: tipo === 'Ocorrencia' && gravidade ? (gravidade as GravidadeOcorrencia) : undefined,
-        latitude: latEstavel,
-        longitude: lngEstavel,
+        latitude: localizacao.posicao.latitude,
+        longitude: localizacao.posicao.longitude,
         precisaoMetros: precisaoEstavel ?? undefined,
         utmZona: utmEstavel.zona,
         utmHemisferio: utmEstavel.hemisferio,
@@ -292,27 +276,51 @@ export function FieldRecordModal({
               </div>
             )}
 
-            {/* Painel de Coordenadas Geográficas e UTM Estáveis */}
+            {/* Coordenadas capturadas ou localização manual em UTM SIRGAS 2000 */}
             <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1.5">
               <div className="flex items-center justify-between text-slate-500 font-semibold uppercase tracking-wider text-[10px]">
                 <span className="flex items-center gap-1">
                   <MapPin className="w-3.5 h-3.5 text-[#00AFF0]" />
-                  {registro ? 'Coordenadas do Registro' : 'Posição Estabilizada no Disparo'}
+                  {registro ? 'Coordenadas do Registro' : 'Localização do Registro'}
                 </span>
                 <span>{momentoAbertura.toLocaleTimeString('pt-BR')}</span>
               </div>
 
-              {registro && <div className="grid grid-cols-2 gap-2">
-                <label>Latitude
-                  <input className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2" inputMode="decimal"
-                    value={latitude} onChange={e => setLatitude(e.target.value)} disabled={processandoFoto} />
+              <label className="flex min-h-10 cursor-pointer items-center gap-2 text-sm font-semibold text-[#333436]">
+                <input type="checkbox" checked={localizacaoManual} disabled={processandoFoto}
+                  onChange={e => { setLocalizacaoManual(e.target.checked); setErros(prev => ({ ...prev, coordenadas: '' })); }}
+                  className="h-4 w-4 accent-[#00AFF0]" />
+                Localização manual
+              </label>
+              {localizacaoManual && <fieldset disabled={processandoFoto} className="grid grid-cols-2 gap-3 pt-1">
+                <legend className="sr-only">Coordenadas manuais UTM SIRGAS 2000</legend>
+                <label className="min-w-0 font-medium">Coordenada E (m) *
+                  <input className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2.5" inputMode="decimal"
+                    placeholder="Ex.: 500.000,00" value={camposUTM.easting}
+                    onChange={e => setCamposUTM(prev => ({ ...prev, easting: e.target.value }))} />
                 </label>
-                <label>Longitude
-                  <input className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2" inputMode="decimal"
-                    value={longitude} onChange={e => setLongitude(e.target.value)} disabled={processandoFoto} />
+                <label className="min-w-0 font-medium">Coordenada N (m) *
+                  <input className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2.5" inputMode="decimal"
+                    placeholder="Coordenada Norte" value={camposUTM.northing}
+                    onChange={e => setCamposUTM(prev => ({ ...prev, northing: e.target.value }))} />
                 </label>
-                {posicaoAlterada && fotos.length > 0 && <p className="col-span-2 text-slate-600">As fotos já anexadas mantêm a estampa original.</p>}
-              </div>}
+                <label className="min-w-0 font-medium">Fuso UTM *
+                  <select className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2.5" value={camposUTM.zona}
+                    onChange={e => setCamposUTM(prev => ({ ...prev, zona: e.target.value }))}>
+                    <option value="">Selecionar</option>{Array.from({ length: 60 }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1}</option>)}
+                  </select>
+                </label>
+                <label className="min-w-0 font-medium">Hemisfério *
+                  <select className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2.5" value={camposUTM.hemisferio}
+                    onChange={e => setCamposUTM(prev => ({ ...prev, hemisferio: e.target.value as '' | 'N' | 'S' }))}>
+                    <option value="">Selecionar</option><option value="S">Sul</option><option value="N">Norte</option>
+                  </select>
+                </label>
+                <p className="col-span-2 text-slate-600">Referência: <strong>SIRGAS 2000</strong>. Informe as coordenadas em metros, com vírgula para decimais. O marcador será posicionado no ponto informado.</p>
+                {!utmEstavel && <p role="status" className="col-span-2 text-amber-800">{localizacao.erro}</p>}
+              </fieldset>}
+              {!localizacaoManual && <p className="text-slate-600">{registro ? 'Mantendo a posição original do registro. Habilite Localização manual para alterar as coordenadas em UTM SIRGAS 2000.' : 'Utilizando a posição GPS capturada ao abrir o formulário.'}</p>}
+              {localizacaoManual && fotos.length > 0 && <p className="text-slate-600">As fotos já anexadas mantêm a estampa original. Novas fotos utilizam as coordenadas válidas selecionadas.</p>}
               {utmEstavel ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 font-mono text-slate-700">
                   <div>
@@ -332,20 +340,20 @@ export function FieldRecordModal({
                     <span>
                       {latEstavel?.toFixed(6)}°, {lngEstavel?.toFixed(6)}°
                     </span>
-                    {precisaoEstavel !== null && (
+                    {localizacaoManual ? <span className="text-slate-500 ml-1">(Localização manual)</span> : precisaoEstavel !== null && (
                       <span className="text-slate-500 ml-1">
                         (±{Math.round(precisaoEstavel)}m)
                       </span>
                     )}
                   </div>
                 </div>
-              ) : !registro && (
+              ) : !localizacaoManual && (
                 <div className="pt-1 space-y-2">
                   <div className="text-amber-800 bg-amber-50 p-2.5 rounded-lg border border-amber-200 flex items-start gap-2 text-xs">
                     <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 mt-0.5" />
                     <div className="flex-1">
                       <p className="font-bold">Sinal de GPS não detectado neste dispositivo.</p>
-                      <p className="text-[11px] text-amber-700 mt-0.5">Permita o acesso à localização e aguarde o sinal para registrar as coordenadas reais.</p>
+                      <p className="text-[11px] text-amber-700 mt-0.5">Habilite Localização manual para informar o ponto em UTM SIRGAS 2000, ou permita o acesso à localização e reabra o formulário após obter o sinal.</p>
                     </div>
                   </div>
                 </div>
