@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import { baixarRelatorio } from '@/services/reportDownload';
 import { ShareReportModal } from '@/components/ShareReportModal';
 import { RelatoriosEmitidos } from '@/components/RelatoriosEmitidos';
@@ -44,6 +45,10 @@ import {
   Link2,
 } from 'lucide-react';
 
+const FotografiasCampo = dynamic(() => import('@/components/FotografiasCampo').then(m => m.FotografiasCampo), {
+  loading: () => <p role="status" className="p-4 text-sm text-slate-500">Carregando fotografias…</p>,
+});
+
 export default function AcompanhamentoDashboardPage() {
   const perfil = usePerfil();
   if (!perfil) return <p role="status" className="p-6 text-sm">Acesso ao Trabalho de Campo indisponível.</p>;
@@ -61,7 +66,7 @@ function TrabalhoDeCampo({ perfil }: { perfil: Perfil }) {
   const podeEditarIdentificacao = perfil === 'admin' || perfil === 'editor' || perfil === 'tecnico';
   const [baixando, setBaixando] = useState<string | null>(null);
   const [comRelatorio, setComRelatorio] = useState<Set<string>>(new Set());
-  const [aba, setAba] = useState<'trabalhos' | 'mapa' | 'notificacoes'>(clienteExterno ? 'mapa' : 'trabalhos');
+  const [aba, setAba] = useState<'trabalhos' | 'mapa' | 'notificacoes' | 'fotografias'>(clienteExterno ? 'mapa' : 'trabalhos');
   const podeNotificar = perfil === 'admin' || tecnicoDesignado;
   const notificacoes = useNotificacoesCampo(podeNotificar);
   const novasNotificacoes = notificacoes.lista?.filter(item => item.nova).length ?? 0;
@@ -340,6 +345,7 @@ function TrabalhoDeCampo({ perfil }: { perfil: Perfil }) {
             ['trabalhos', 'Trabalhos Cadastrados'],
             ['mapa', 'Mapa de Ocorrências/Relatórios'],
             ['notificacoes', 'Notificações'],
+            ['fotografias', 'Fotografias'],
           ] as const).filter(([id]) => id === 'notificacoes' ? podeNotificar : !clienteExterno || id === 'mapa').map(([id, titulo]) => (
             <button key={id} type="button" aria-pressed={aba === id} onClick={() => {
               setAba(id);
@@ -354,7 +360,7 @@ function TrabalhoDeCampo({ perfil }: { perfil: Perfil }) {
             </button>
           ))}
         </nav>
-        {aba === 'notificacoes' ? <PainelNotificacoes {...notificacoes} /> : aba === 'mapa' ? (
+        {aba === 'fotografias' && !clienteExterno ? <FotografiasCampo projetos={projetos} clientes={clientes} visitas={visitas} carregando={carregando} /> : aba === 'notificacoes' ? <PainelNotificacoes {...notificacoes} /> : aba === 'mapa' ? (
           <section aria-labelledby="titulo-mapa-ocorrencias" className="space-y-4">
             <h1 id="titulo-mapa-ocorrencias" className="text-2xl font-bold text-[#333436]">Mapa de Ocorrências/Relatórios</h1>
             {erroCarga ? <p role="alert" className="rounded-xl bg-red-50 p-4 text-sm text-red-800">{erroCarga}</p> :
