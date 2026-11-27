@@ -344,8 +344,8 @@ function TrabalhoDeCampo({ perfil }: { perfil: Perfil }) {
           {([
             ['trabalhos', 'Trabalhos Cadastrados'],
             ['mapa', 'Mapa de Ocorrências/Relatórios'],
-            ['notificacoes', 'Notificações'],
             ['fotografias', 'Fotografias'],
+            ['notificacoes', 'Notificações'],
           ] as const).filter(([id]) => id === 'notificacoes' ? podeNotificar : !clienteExterno || id === 'mapa').map(([id, titulo]) => (
             <button key={id} type="button" aria-pressed={aba === id} onClick={() => {
               setAba(id);

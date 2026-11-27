@@ -15,3 +15,15 @@ export interface FotografiaCampoArquivo {
   tipoMime: 'image/jpeg' | 'image/png' | 'image/webp';
   storagePath: string;
 }
+
+export interface PeriodoFotografiasCampo {
+  dataInicio?: string;
+  dataFim?: string;
+}
+export interface PastaFotografiasVisita {
+  visitaId: string;
+  identificacao: string;
+  data: string;
+  fotos: FotografiaCampoArquivo[];
+  tamanhoBytes: number;
+}

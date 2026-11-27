@@ -1,4 +1,5 @@
-import type { FotografiaCampoArquivo } from '@/types/fotografiasCampo';
+import type { FotografiaCampoArquivo, PeriodoFotografiasCampo } from '@/types/fotografiasCampo';
+import { validarPeriodoFotografias } from './fotografiasConsulta';
 import { acessoOperacional, bancoOperacional, confirmarLinha, listarPaginas } from './supabaseOperacional';
 import { baixarObjeto, BUCKET_VISITAS } from './arquivosSupabase';
 
@@ -36,12 +37,16 @@ function fotoDaLinha(f: LinhaFoto): FotografiaCampoArquivo {
 }
 
 export const FotografiasCampoRepository = {
-  async listar(projetoId: string, visitaId?: string) {
+  async listar(projetoId: string, visitaId?: string, periodo: PeriodoFotografiasCampo = {}) {
     if (!projetoId) throw new Error('Selecione um empreendimento para consultar fotografias.');
+    const erroPeriodo = validarPeriodoFotografias(periodo);
+    if (erroPeriodo) throw new Error(erroPeriodo);
     await acessoFotografias();
     const linhas = await listarPaginas<LinhaFoto>(ultimo => {
       let q = consultaFotos(projetoId).order('id').limit(500);
       if (visitaId) q = q.eq('visita_id', visitaId);
+      if (periodo.dataInicio) q = q.gte('visitas_sistematicas_registros.visitas_sistematicas.data_visita', periodo.dataInicio);
+      if (periodo.dataFim) q = q.lte('visitas_sistematicas_registros.visitas_sistematicas.data_visita', periodo.dataFim);
       if (ultimo) q = q.gt('id', ultimo);
       return q.returns<LinhaFoto[]>();
     }, 'listar fotografias');
