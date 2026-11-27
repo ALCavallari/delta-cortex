@@ -5,7 +5,7 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { MapGeographicLayers } from './MapGeographicLayers';
 import type { ArquivoGeografico } from '@/types/geographic';
-import { attachFieldMarkers } from './fieldMarkers';
+import { createFieldMarkersController } from './fieldMarkers';
 import { EnvironmentalIcon, environmentalIcons } from './EnvironmentalIcon';
 import { MeioAmbiental } from '@/types';
 import { RegistroCampo } from '@/types';
@@ -64,7 +64,7 @@ export default function LeafletMap({
   const mapInstanceRef = useRef<L.Map | null>(null);
   const userMarkerRef = useRef<L.Marker | null>(null);
   const userAccuracyCircleRef = useRef<L.Circle | null>(null);
-  const markersLayerGroupRef = useRef<L.LayerGroup | null>(null);
+  const fieldMarkersRef = useRef<ReturnType<typeof createFieldMarkersController> | null>(null);
 
   const [camadaAtual, setCamadaAtual] = useState<'satelite' | 'mapa'>('satelite');
   const tileLayerRef = useRef<L.TileLayer | null>(null);
@@ -108,7 +108,7 @@ export default function LeafletMap({
 
     // Grupo para marcadores de registros
     const markersGroup = L.layerGroup().addTo(map);
-    markersLayerGroupRef.current = markersGroup;
+    fieldMarkersRef.current = createFieldMarkersController(map, markersGroup);
 
     if (enquadramento) enquadrarProjeto(map, enquadramento);
     const observarTamanho = enquadramento ? new ResizeObserver(() => {
@@ -119,6 +119,8 @@ export default function LeafletMap({
 
     return () => {
       observarTamanho?.disconnect();
+      fieldMarkersRef.current?.destroy();
+      fieldMarkersRef.current = null;
       map.remove();
       mapInstanceRef.current = null;
     };
@@ -234,11 +236,7 @@ export default function LeafletMap({
   const distinguirResolvidas = !!consulta || !!historicoOperacional;
   // Atualiza Marcadores de Registros de Campo
   useEffect(() => {
-    const map = mapInstanceRef.current;
-    const group = markersLayerGroupRef.current;
-    if (!map || !group) return;
-
-    return attachFieldMarkers(map, group, registros, onSelectMarker, distinguirResolvidas);
+    fieldMarkersRef.current?.update(registros, onSelectMarker, distinguirResolvidas);
   }, [registros, onSelectMarker, distinguirResolvidas]);
 
   return (

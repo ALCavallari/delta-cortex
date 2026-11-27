@@ -245,7 +245,7 @@ export const RegistroCampoSupabaseRepository = {
         p_fotos_removidas: [...fotosOriginais].filter(id => !fotosAtuais.has(id)),
       });
       if (resultado.error?.code === 'PDC01') throw new Error('O tipo do registro é usado no histórico e precisa ser mantido.');
-      if (resultado.error?.code === 'PDC02') throw new Error('Uma das fotos removidas integra um relatório emitido. Mantenha essa foto e salve novamente.');
+      if (resultado.error?.code === 'PDC02') throw new Error('O banco ainda bloqueia a remoção de fotos usadas em relatórios. Solicite a atualização do sistema para concluir esta edição.');
       const versao = confirmarLinha(resultado, 'editar o registro de campo');
       if (typeof versao !== 'number') throw new Error('O Supabase não confirmou a versão atualizada do registro.');
       return versao;
