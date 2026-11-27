@@ -1,24 +1,9 @@
 import { jsPDF } from 'jspdf';
 import { RegistroCampo, RelatorioVisita, Visita } from '@/types';
+import { FOTO_RELATORIO, prepararFotoRelatorio } from './reportPhoto';
 
 const tipo = (r: RegistroCampo) => r.tipo === 'Ocorrencia' ? 'Ocorrência' : 'Observação';
 const dataBR = (data: string) => data.split('-').reverse().join('/');
-
-async function prepararFoto(src: string) {
-  const img = new Image();
-  img.src = src;
-  await img.decode();
-  const escala = Math.min(1, 1500 / Math.max(img.naturalWidth, img.naturalHeight));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(img.naturalWidth * escala));
-  canvas.height = Math.max(1, Math.round(img.naturalHeight * escala));
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Não foi possível preparar uma fotografia.');
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-  return { jpeg: canvas.toDataURL('image/jpeg', 0.85), w: canvas.width, h: canvas.height };
-}
 
 export async function gerarRelatorio(visita: Visita, atividades: string[], registros: RegistroCampo[],
   codigoRelatorio: string, abreviacaoProjeto?: string): Promise<RelatorioVisita> {
@@ -135,13 +120,13 @@ export async function gerarRelatorio(visita: Visita, atividades: string[], regis
     const novaPaginaDeFotos = () => { pagina(); titulo('Registro Fotográfico'); };
     const desenharFoto = async (foto: typeof fotos[number]['foto'], col: number, topo: number, altura: number) => {
       let imagem;
-      try { imagem = await prepararFoto(foto.dataUrl); }
+      try { imagem = await prepararFotoRelatorio(foto.dataUrl, fotos.length); }
       catch { throw new Error('Uma fotografia vinculada não pôde ser lida. O relatório não foi emitido.'); }
       doc.setFillColor('#FFFFFF').setDrawColor(cores.borda).setLineWidth(0.2)
         .roundedRect(col, topo, cartao, altura, 2.2, 2.2, 'FD');
-      const escala = Math.min((cartao - 6) / imagem.w, 85 / imagem.h);
+      const escala = Math.min(FOTO_RELATORIO.larguraMm / imagem.w, FOTO_RELATORIO.alturaMm / imagem.h);
       const w = imagem.w * escala, h = imagem.h * escala;
-      doc.addImage(imagem.jpeg, 'JPEG', col + (cartao - w) / 2, topo + 3 + (85 - h) / 2, w, h, foto.id, 'FAST');
+      doc.addImage(imagem.jpeg, 'JPEG', col + (cartao - w) / 2, topo + 3 + (FOTO_RELATORIO.alturaMm - h) / 2, w, h, foto.id, 'FAST');
     };
     texto(8.5);
     const comLegendas = fotos.map(item => ({
