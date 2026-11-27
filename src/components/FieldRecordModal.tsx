@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useRef } from 'react';
+import React, { useState } from 'react';
 import {
   X,
   Camera,
@@ -25,6 +25,7 @@ import { aplicarEstampaFoto } from '@/services/photoStamper';
 import { RegistroCampoRepository } from '@/services/repositoriosOperacionais';
 import { useUsuarioId } from '@/components/auth/PerfilContext';
 import { guardarRegistroCampo } from '@/services/filaRegistrosCampo';
+import { FieldPhotoCapture, type ResultadoFotosCampo } from '@/components/FieldPhotoCapture';
 
 interface FieldRecordModalProps {
   onClose: () => void;
@@ -77,7 +78,7 @@ export function FieldRecordModal({
   const [erroGeral, setErroGeral] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [cameraAberta, setCameraAberta] = useState(false);
 
   // Se mudar o tipo para Observação, limpa gravidade conforme especificação
   const handleTipoChange = (novoTipo: TipoRegistro) => {
@@ -89,15 +90,15 @@ export function FieldRecordModal({
   };
 
   // Processamento de fotografia com carimbo indelével Canvas
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
+  const adicionarFotografias = async (files: File[]): Promise<ResultadoFotosCampo> => {
+    if (!files.length) return { adicionadas: 0, falhas: 0 };
 
     if (!utmEstavel) {
-      alert('Informe coordenadas válidas antes de anexar fotografias.');
-      return;
+      throw new Error('Informe coordenadas válidas antes de anexar fotografias.');
     }
 
+    let adicionadas = 0;
+    let falhas = 0;
     try {
       setProcessandoFoto(true);
       const utmFoto = utmEstavel;
@@ -110,34 +111,35 @@ export function FieldRecordModal({
         const file = files[i];
         const dataHoraFoto = new Date();
 
-        // Aplica o carimbo oficial da Delta S Engenharia via Canvas
-        const dataUrlEstampada = await aplicarEstampaFoto(file, {
-          dataHora: dataHoraFoto,
-          clienteProjeto: clienteProjetoStr,
-          utm: utmFoto,
-        });
+        try {
+          if (file.type && !file.type.startsWith('image/')) throw new Error('Arquivo não é uma imagem.');
+          // Aplica a estampa individualmente, preservando as fotos válidas do lote.
+          const dataUrlEstampada = await aplicarEstampaFoto(file, {
+            dataHora: dataHoraFoto,
+            clienteProjeto: clienteProjetoStr,
+            utm: utmFoto,
+          });
 
-        const novaFoto: Fotografia = {
-          id: `foto-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
-          registroCampoId: '', // será atribuído ao salvar o registro
-          visitaId: registro?.visitaId ?? visita.id,
-          dataUrl: dataUrlEstampada,
-          capturadaEm: dataHoraFoto.toISOString(),
-          utmInfo: `UTM ${utmFoto.referenciaGeodesica} · ${utmFoto.formatado}`,
-          clienteProjetoInfo: clienteProjetoStr,
-        };
+          const novaFoto: Fotografia = {
+            id: `foto-${crypto.randomUUID()}`,
+            registroCampoId: '', // será atribuído ao salvar o registro
+            visitaId: registro?.visitaId ?? visita.id,
+            dataUrl: dataUrlEstampada,
+            capturadaEm: dataHoraFoto.toISOString(),
+            utmInfo: `UTM ${utmFoto.referenciaGeodesica} · ${utmFoto.formatado}`,
+            clienteProjetoInfo: clienteProjetoStr,
+          };
 
-        setFotos((prev) => [...prev, novaFoto]);
+          setFotos((prev) => [...prev, novaFoto]);
+          adicionadas++;
+        } catch {
+          falhas++;
+        }
       }
-    } catch (err) {
-      console.error('Erro ao processar imagem no Canvas:', err);
-      alert('Falha ao aplicar legenda na fotografia: ' + (err instanceof Error ? err.message : ''));
     } finally {
       setProcessandoFoto(false);
-      if (fileInputRef.current) {
-        fileInputRef.current.value = '';
-      }
     }
+    return { adicionadas, falhas };
   };
 
   const handleRemoverFoto = (id: string) => {
@@ -492,24 +494,17 @@ export function FieldRecordModal({
 
               {/* Botão de Captura / Upload */}
               <div className="flex flex-wrap items-center gap-2 mb-3">
-                <input
-                  type="file"
-                  ref={fileInputRef}
-                  accept="image/*"
-                  capture="environment"
-                  multiple
-                  onChange={handleFileChange}
-                  className="hidden"
-                />
-
                 <button
                   type="button"
-                  onClick={() => fileInputRef.current?.click()}
+                  onClick={() => {
+                    if (!utmEstavel) { setErros(prev => ({ ...prev, coordenadas: localizacao.erro })); return; }
+                    setCameraAberta(true);
+                  }}
                   disabled={processandoFoto}
                   className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold bg-slate-100 hover:bg-slate-200 text-[#333436] transition-colors active:scale-95 border border-slate-200"
                 >
                   <Camera className="w-4 h-4 text-[#00AFF0]" />
-                  <span>{processandoFoto ? 'Aplicando Legenda Canvas...' : 'Tirar Fotografia / Anexar'}</span>
+                  <span>{processandoFoto ? 'Processando fotografias...' : 'Tirar Fotografia / Anexar'}</span>
                 </button>
                 {fotosOriginaisRemovidas.length > 0 && <button type="button"
                   onClick={() => setFotos(atuais => [...atuais, ...fotosOriginaisRemovidas])}
@@ -584,6 +579,8 @@ export function FieldRecordModal({
           </form>
         </div>
       </div>
+
+      {cameraAberta && <FieldPhotoCapture quantidade={fotos.length} onClose={() => setCameraAberta(false)} onFiles={adicionarFotografias} />}
 
       {/* Visualizador Lightbox de Foto Ampliada */}
       {fotoVisualizando && (
