@@ -3,7 +3,17 @@ import { CoordenadasUTM } from '@/types';
 export interface EstampaFotoOptions {
   dataHora: Date;
   clienteProjeto: string;
-  utm: CoordenadasUTM;
+  utm?: CoordenadasUTM;
+  textoUTM?: string;
+  rotacao?: number;
+  removerFaixaPercentual?: number;
+  faixaExterna?: boolean;
+}
+
+export function alturaFaixaFoto(width: number, height: number) {
+  const scale = Math.max(width, height) / 1000;
+  return Math.max(14, Math.round(16 * scale)) * 2 + Math.max(16, Math.round(18 * scale)) +
+    3 * Math.max(12, Math.round(14 * scale)) * 1.45;
 }
 
 /**
@@ -19,8 +29,20 @@ export async function aplicarEstampaFoto(
 
     img.onload = () => {
       try {
-        const width = img.naturalWidth || img.width;
-        const height = img.naturalHeight || img.height;
+        const originalWidth = img.naturalWidth || img.width;
+        const originalHeight = img.naturalHeight || img.height;
+        const corte = Math.round(originalHeight * Math.min(35, Math.max(0, options.removerFaixaPercentual ?? 0)) / 100);
+        const sourceHeight = originalHeight - corte;
+        const rotacao = ((options.rotacao ?? 0) % 360 + 360) % 360;
+        if (![0, 90, 180, 270].includes(rotacao)) throw new Error('Orientação inválida.');
+        if (!Number.isFinite(options.dataHora.getTime())) throw new Error('Data original da fotografia inválida.');
+        if (!options.utm && !options.textoUTM) throw new Error('Coordenadas originais da fotografia indisponíveis.');
+        const trocarEixos = rotacao === 90 || rotacao === 270;
+        const width = trocarEixos ? sourceHeight : originalWidth;
+        const alturaImagem = trocarEixos ? originalWidth : sourceHeight;
+        // Na edição, a nova tarja fica fora da cena restante, sem cobrir mais pixels.
+        const faixaHeight = alturaFaixaFoto(width, alturaImagem);
+        const height = alturaImagem + (options.faixaExterna ? Math.ceil(faixaHeight) : 0);
 
         const canvas = document.createElement('canvas');
         canvas.width = width;
@@ -33,17 +55,19 @@ export async function aplicarEstampaFoto(
         }
 
         // 1. Desenha a fotografia original preservando as proporções e resolução
-        ctx.drawImage(img, 0, 0, width, height);
+        ctx.save();
+        ctx.translate(width / 2, alturaImagem / 2);
+        ctx.rotate(rotacao * Math.PI / 180);
+        ctx.drawImage(img, 0, 0, originalWidth, sourceHeight,
+          -originalWidth / 2, -sourceHeight / 2, originalWidth, sourceHeight);
+        ctx.restore();
 
         // 2. Calcula dimensões e escala proporcional da legenda
-        const scale = Math.max(width, height) / 1000;
+        const scale = Math.max(width, alturaImagem) / 1000;
         const fontSizeTitle = Math.max(16, Math.round(18 * scale));
         const fontSizeBody = Math.max(12, Math.round(14 * scale));
         const lineHeight = fontSizeBody * 1.45;
         const padding = Math.max(14, Math.round(16 * scale));
-
-        const numLinhas = 3;
-        const faixaHeight = padding * 2 + fontSizeTitle + numLinhas * lineHeight;
 
         // 3. Desenha a faixa inferior em grafite semitransparente
         ctx.fillStyle = 'rgba(40, 42, 44, 0.82)';
@@ -88,7 +112,7 @@ export async function aplicarEstampaFoto(
         // Linha 1: Cliente / Projeto
         ctx.font = `normal ${fontSizeBody}px monospace, sans-serif`;
         ctx.fillStyle = '#FFFFFF';
-        ctx.fillText(`Cliente/Projeto: ${options.clienteProjeto || 'Não especificado'}`, padding, currentY);
+        ctx.fillText(`Cliente/Projeto: ${options.clienteProjeto || 'Não especificado'}`, padding, currentY, width - padding * 2);
         currentY += lineHeight;
 
         // Linha 2: Data e Hora
@@ -99,9 +123,10 @@ export async function aplicarEstampaFoto(
         const utm = options.utm;
         ctx.fillStyle = '#E2E8F0';
         ctx.fillText(
-          `UTM ${utm.referenciaGeodesica}: Zona ${utm.zona}${utm.hemisferio}  |  E: ${utm.easting.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} m  |  N: ${utm.northing.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} m`,
+          options.textoUTM ?? (utm ? `UTM ${utm.referenciaGeodesica}: Zona ${utm.zona}${utm.hemisferio}  |  E: ${utm.easting.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} m  |  N: ${utm.northing.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} m` : ''),
           padding,
-          currentY
+          currentY,
+          width - padding * 2
         );
 
         // 6. Exporta imagem carimbada de alta qualidade

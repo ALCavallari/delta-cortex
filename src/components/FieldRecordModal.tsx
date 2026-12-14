@@ -25,6 +25,7 @@ import { aplicarEstampaFoto } from '@/services/photoStamper';
 import { RegistroCampoRepository } from '@/services/repositoriosOperacionais';
 import { useUsuarioId } from '@/components/auth/PerfilContext';
 import { guardarRegistroCampo } from '@/services/filaRegistrosCampo';
+import { FieldPhotoOrientation } from '@/components/FieldPhotoOrientation';
 import { FieldPhotoCapture, type ResultadoFotosCampo } from '@/components/FieldPhotoCapture';
 
 interface FieldRecordModalProps {
@@ -58,7 +59,7 @@ export function FieldRecordModal({
   const [fotos, setFotos] = useState<Fotografia[]>(registro?.fotos ?? []);
   const fotosOriginaisRemovidas = registro?.fotos?.filter(original => !fotos.some(foto => foto.id === original.id)) ?? [];
   const [processandoFoto, setProcessandoFoto] = useState(false);
-  const [fotoVisualizando, setFotoVisualizando] = useState<string | null>(null);
+  const [fotoVisualizando, setFotoVisualizando] = useState<Fotografia | null>(null);
 
   const [posicaoInicial] = useState(() => posicaoInicialRegistro(capturedLat, capturedLng, registro));
   const [localizacaoManual, setLocalizacaoManual] = useState(!!registro);
@@ -521,26 +522,29 @@ export function FieldRecordModal({
                       key={foto.id}
                       className="group relative rounded-xl overflow-hidden border border-slate-200 aspect-video bg-black shadow-xs"
                     >
+                      <button type="button" onClick={() => setFotoVisualizando(foto)}
+                        aria-label={`Abrir e ajustar orientação da foto ${index + 1}`} className="block w-full h-full">
                       <img
                         src={foto.dataUrl}
                         alt={`Foto ${index + 1}`}
                         className="w-full h-full object-cover"
                       />
+                      </button>
 
                       {/* Overlay de Ações */}
-                      <div className="absolute inset-0 bg-slate-900/60 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2">
+                      <div className="pointer-events-none absolute inset-0 bg-slate-900/30 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 transition-opacity flex items-center justify-center gap-2">
                         <button
                           type="button"
-                          onClick={() => setFotoVisualizando(foto.dataUrl)}
-                          className="p-1.5 rounded-lg bg-white/90 text-slate-700 hover:bg-white hover:text-[#00AFF0]"
-                          title="Ampliar fotografia"
+                          onClick={() => setFotoVisualizando(foto)}
+                          className="pointer-events-auto p-2.5 rounded-lg bg-white/90 text-slate-700 hover:bg-white hover:text-[#00AFF0]"
+                          title="Ampliar e ajustar orientação" aria-label={`Ampliar e ajustar orientação da foto ${index + 1}`}
                         >
                           <Maximize2 className="w-4 h-4" />
                         </button>
                         <button
                           type="button"
                           onClick={() => handleRemoverFoto(foto.id)}
-                          className="p-1.5 rounded-lg bg-red-600/90 text-white hover:bg-red-600"
+                          className="pointer-events-auto p-2.5 rounded-lg bg-red-600/90 text-white hover:bg-red-600"
                           title="Remover fotografia"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -582,28 +586,14 @@ export function FieldRecordModal({
 
       {cameraAberta && <FieldPhotoCapture quantidade={fotos.length} onClose={() => setCameraAberta(false)} onFiles={adicionarFotografias} />}
 
-      {/* Visualizador Lightbox de Foto Ampliada */}
-      {fotoVisualizando && (
-        <div
-          className="fixed inset-0 z-60 bg-black/90 flex flex-col items-center justify-center p-4 animate-fade-in"
-          onClick={() => setFotoVisualizando(null)}
-        >
-          <div className="relative max-w-4xl max-h-[90vh] flex flex-col items-center">
-            <button
-              type="button"
-              onClick={() => setFotoVisualizando(null)}
-              className="absolute -top-10 right-0 text-white hover:text-slate-300 p-2"
-            >
-              <X className="w-6 h-6" />
-            </button>
-            <img
-              src={fotoVisualizando}
-              alt="Fotografia com estampa Delta S"
-              className="max-h-[85vh] w-auto rounded-lg shadow-2xl object-contain border border-slate-700"
-            />
-          </div>
-        </div>
-      )}
+      {fotoVisualizando && <FieldPhotoOrientation foto={fotoVisualizando}
+        onClose={() => setFotoVisualizando(null)}
+        onApply={dataUrl => {
+          // Um novo ID faz a edição enviar o arquivo, sem sobrescrever fotos de relatórios existentes.
+          const substituta = { ...fotoVisualizando, id: `foto-${crypto.randomUUID()}`, dataUrl };
+          setFotos(atuais => atuais.map(foto => foto.id === fotoVisualizando.id ? substituta : foto));
+          setFotoVisualizando(null);
+        }} />}
     </>
   );
 }

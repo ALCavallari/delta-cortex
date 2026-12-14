@@ -33,6 +33,7 @@ import {
   RelatorioRepository,
 } from '@/services/repositoriosOperacionais';
 import type { RelatorioListado } from '@/services/campoSupabase';
+import { useFieldworkExitGuard } from '@/hooks/useFieldworkExitGuard';
 import { useGeolocation } from '@/hooks/useGeolocation';
 import { FieldRecordModal } from '@/components/FieldRecordModal';
 import { CamposFiltrosMapa, MapFilterToolbar } from '@/components/Map/MapFilterToolbar';
@@ -189,7 +190,15 @@ function VisitaOperacionalContent() {
     }, 4000);
   };
 
+  const { confirmarSaida, liberarSaida } = useFieldworkExitGuard(
+    visita?.status === 'em_andamento', executarSaida,
+  );
+
   async function voltarAosTrabalhos() {
+    if (confirmarSaida()) await executarSaida();
+  }
+
+  async function executarSaida() {
     if (!navigator.onLine || verificandoSaida) return;
     setVerificandoSaida(true);
     try {
@@ -197,6 +206,7 @@ function VisitaOperacionalContent() {
         method: 'HEAD', cache: 'no-store', signal: AbortSignal.timeout(5000),
       });
       if (!resposta.ok || !navigator.onLine) throw new Error();
+      liberarSaida();
       router.push(voltar);
     } catch {
       showToast('Não foi possível conectar ao Delta CorteX. A vistoria continua aberta.');
@@ -293,6 +303,7 @@ function VisitaOperacionalContent() {
       setFinalizando(true);
       await exigirEnvioDosRegistros(usuarioId, visita.id);
       await VisitaRepository.atualizarStatus(visita.id, 'concluida', visita.atualizadoEm);
+      liberarSaida();
       setVisita((prev) => (prev ? { ...prev, status: 'concluida' } : null));
       router.push(voltar);
     } catch (err) {

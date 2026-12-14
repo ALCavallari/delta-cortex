@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useId, useRef, useState } from 'react';
+import { orientacaoDaCamera, rotacaoFrameFoto } from '@/services/photoOrientation';
 import { Camera, Images, LoaderCircle, X } from 'lucide-react';
 
 export interface ResultadoFotosCampo { adicionadas: number; falhas: number }
@@ -15,6 +16,7 @@ export function FieldPhotoCapture({ onClose, onFiles, quantidade }: {
   const galeriaRef = useRef<HTMLInputElement>(null);
   const cameraNativaRef = useRef<HTMLInputElement>(null);
   const operacaoRef = useRef(false);
+  const ultimaRotacao = useRef(0);
   const tituloId = useId();
   const [pronta, setPronta] = useState(false);
   const [erroCamera, setErroCamera] = useState('');
@@ -28,6 +30,9 @@ export function FieldPhotoCapture({ onClose, onFiles, quantidade }: {
     let stream: MediaStream | null = null;
     let ativo = true;
     dialog?.showModal();
+    const mudouOrientacao = () => { ultimaRotacao.current = Date.now(); };
+    window.screen.orientation?.addEventListener('change', mudouOrientacao);
+    window.addEventListener('orientationchange', mudouOrientacao);
     async function abrir() {
       try {
         if (!navigator.mediaDevices?.getUserMedia) throw new Error('indisponivel');
@@ -53,6 +58,8 @@ export function FieldPhotoCapture({ onClose, onFiles, quantidade }: {
     void abrir();
     return () => {
       ativo = false;
+      window.screen.orientation?.removeEventListener('change', mudouOrientacao);
+      window.removeEventListener('orientationchange', mudouOrientacao);
       stream?.getTracks().forEach(track => track.stop());
       if (video) video.srcObject = null;
       dialog?.close();
@@ -83,12 +90,20 @@ export function FieldPhotoCapture({ onClose, onFiles, quantidade }: {
     const video = videoRef.current;
     if (!video || !pronta || video.readyState < 2 || !video.videoWidth || !video.videoHeight || !iniciarOperacao()) return;
     try {
+      // Dá ao vídeo tempo para atualizar as dimensões após a rotação do aparelho.
+      const espera = 400 - (Date.now() - ultimaRotacao.current);
+      if (espera > 0) await new Promise(resolve => setTimeout(resolve, espera));
+      const { horizontal, angle } = orientacaoDaCamera();
+      const rotacao = window.matchMedia('(pointer: coarse)').matches
+        ? rotacaoFrameFoto(video.videoWidth, video.videoHeight, horizontal, angle) : 0;
       const canvas = document.createElement('canvas');
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
+      canvas.width = rotacao ? video.videoHeight : video.videoWidth;
+      canvas.height = rotacao ? video.videoWidth : video.videoHeight;
       const ctx = canvas.getContext('2d');
       if (!ctx) throw new Error('Não foi possível capturar a fotografia.');
-      ctx.drawImage(video, 0, 0);
+      ctx.translate(canvas.width / 2, canvas.height / 2);
+      ctx.rotate(rotacao * Math.PI / 180);
+      ctx.drawImage(video, -video.videoWidth / 2, -video.videoHeight / 2);
       const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(
         foto => foto ? resolve(foto) : reject(new Error('Não foi possível capturar a fotografia.')), 'image/jpeg', 0.95,
       ));
