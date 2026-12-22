@@ -14,6 +14,9 @@ const paginasPublicas = new Set(['/', '/recuperar-senha', REDEFINIR]);
 
 export async function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
+  // Estes Route Handlers validam claims, troca de senha, perfil e RLS em cada
+  // requisição. Também recebem o token fixado pela fila offline (sem trocar a autoria).
+  if (pathname.startsWith('/api/fotografias/')) return NextResponse.next();
   if (recursosPublicos.has(pathname)) return NextResponse.next();
 
   let resposta = NextResponse.next({ request });

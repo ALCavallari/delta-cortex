@@ -1,7 +1,8 @@
 import type { FotografiaCampoArquivo, PeriodoFotografiasCampo } from '@/types/fotografiasCampo';
 import { validarPeriodoFotografias } from './fotografiasConsulta';
 import { acessoOperacional, bancoOperacional, confirmarLinha, listarPaginas } from './supabaseOperacional';
-import { baixarObjeto, BUCKET_VISITAS } from './arquivosSupabase';
+import { BUCKET_VISITAS } from './arquivosSupabase';
+import { baixarFotografia } from './fotografiasArmazenamento';
 
 type LinhaFoto = {
   id: string; registro_id: string; visita_id: string; capturada_em: string; tamanho_bytes: number;
@@ -57,7 +58,7 @@ export const FotografiasCampoRepository = {
     // Revalida o registro ativo antes de ler o objeto privado, inclusive para o autor da foto.
     const atual = fotoDaLinha(confirmarLinha(await consultaFotos(foto.projetoId).eq('id', foto.id)
       .eq('visita_id', foto.visitaId).maybeSingle<LinhaFoto>(), 'consultar a fotografia para download'));
-    const blob = await baixarObjeto(BUCKET_VISITAS, atual.storagePath);
+    const blob = await baixarFotografia(atual.id);
     if (!blob.size) throw new Error('Uma das fotografias está vazia. O download não foi concluído.');
     return blob;
   },

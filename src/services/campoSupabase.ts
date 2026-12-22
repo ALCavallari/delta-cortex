@@ -1,5 +1,6 @@
 import type { EventoRegistro, Fotografia, RegistroCampo, RelatorioVisita, SituacaoRegistro, Visita } from '@/types';
 import { baixarObjeto, BUCKET_VISITAS, enviarObjeto, removerEnvioPendente } from './arquivosSupabase';
+import { baixarFotografia, enviarFotografiaDrive } from './fotografiasArmazenamento';
 import { acessoOperacional, bancoOperacional, confirmarLinha, conferirOperacao, listarPaginas } from './supabaseOperacional';
 
 const visitas = 'visitas_sistematicas';
@@ -132,7 +133,7 @@ export const FotografiaSupabaseRepository = {
     }, 'listar fotografias');
     return Promise.all(linhas.map(async f => ({
       id: f.id, registroCampoId: f.registro_id, visitaId: f.visita_id,
-      dataUrl: await urlDaFoto(await baixarObjeto(f.storage_bucket, f.storage_path)),
+      dataUrl: await urlDaFoto(await baixarFotografia(f.id)),
       capturadaEm: f.capturada_em, utmInfo: f.utm_info, clienteProjetoInfo: f.cliente_projeto_info,
     })));
   },
@@ -140,17 +141,8 @@ export const FotografiaSupabaseRepository = {
 
 type ConexaoRegistro = { banco: ReturnType<typeof bancoOperacional>; token: string; usuarioId: string };
 
-async function enviarFoto(foto: Fotografia, conexao?: ConexaoRegistro) {
-  if (!/^data:image\/(jpeg|png|webp);base64,/i.test(foto.dataUrl)) throw new Error('Formato de fotografia inválido.');
-  const blob = await (await fetch(foto.dataUrl)).blob();
-  const nome = `${foto.id}.${blob.type.split('/')[1]}`;
-  const path = `${foto.visitaId}/fotografias/${foto.id}/${crypto.randomUUID()}-${nome}`;
-  await enviarObjeto(BUCKET_VISITAS, path, blob, blob.type, undefined, conexao);
-  return {
-    id: foto.id, registro_id: foto.registroCampoId, visita_id: foto.visitaId, nome_arquivo: nome,
-    storage_path: path, tamanho_bytes: blob.size, tipo_mime: blob.type,
-    capturada_em: foto.capturadaEm, utm_info: foto.utmInfo, cliente_projeto_info: foto.clienteProjetoInfo,
-  };
+async function enviarFoto(foto: Fotografia, visitaOperacionalId: string, conexao?: ConexaoRegistro) {
+  return enviarFotografiaDrive(foto, visitaOperacionalId, conexao?.token);
 }
 
 async function registroDaLinha(r: LinhaRegistro, incluirFotos: boolean): Promise<RegistroCampo> {
@@ -225,34 +217,29 @@ export const RegistroCampoSupabaseRepository = {
     const fotosOriginais = new Set(original.fotos?.map(foto => foto.id));
     const fotosAtuais = new Set(atualizado.fotos?.map(foto => foto.id));
     const enviadas: Awaited<ReturnType<typeof enviarFoto>>[] = [];
-    try {
-      for (const foto of atualizado.fotos ?? []) {
-        if (!fotosOriginais.has(foto.id)) enviadas.push(await enviarFoto(foto));
-      }
-      const resultado = await bancoOperacional().rpc('delta_cortex_editar_registro', {
-        p_visita_id: visitaId,
-        p_registro_id: original.id,
-        p_versao: original.versao,
-        p_descricao_anterior: original.descricao,
-        p_alteracoes: {
-          tipo: atualizado.tipo, meio_ambiental: atualizado.meio, descricao: atualizado.descricao,
-          gravidade: atualizado.gravidade ?? null, latitude: atualizado.latitude, longitude: atualizado.longitude,
-          precisao_metros: atualizado.precisaoMetros ?? null, utm_zona: atualizado.utmZona,
-          utm_hemisferio: atualizado.utmHemisferio, utm_easting: atualizado.utmEasting,
-          utm_northing: atualizado.utmNorthing, referencia_geodesica: atualizado.referenciaGeodesica,
-        },
-        p_fotos_novas: enviadas,
-        p_fotos_removidas: [...fotosOriginais].filter(id => !fotosAtuais.has(id)),
-      });
-      if (resultado.error?.code === 'PDC01') throw new Error('O tipo do registro é usado no histórico e precisa ser mantido.');
-      if (resultado.error?.code === 'PDC02') throw new Error('O banco ainda bloqueia a remoção de fotos usadas em relatórios. Solicite a atualização do sistema para concluir esta edição.');
-      const versao = confirmarLinha(resultado, 'editar o registro de campo');
-      if (typeof versao !== 'number') throw new Error('O Supabase não confirmou a versão atualizada do registro.');
-      return versao;
-    } catch (erro) {
-      await Promise.allSettled(enviadas.map(f => removerEnvioPendente(BUCKET_VISITAS, f.storage_path)));
-      throw erro;
+    for (const foto of atualizado.fotos ?? []) {
+      if (!fotosOriginais.has(foto.id)) enviadas.push(await enviarFoto(foto, visitaId));
     }
+    const resultado = await bancoOperacional().rpc('delta_cortex_editar_registro', {
+      p_visita_id: visitaId,
+      p_registro_id: original.id,
+      p_versao: original.versao,
+      p_descricao_anterior: original.descricao,
+      p_alteracoes: {
+        tipo: atualizado.tipo, meio_ambiental: atualizado.meio, descricao: atualizado.descricao,
+        gravidade: atualizado.gravidade ?? null, latitude: atualizado.latitude, longitude: atualizado.longitude,
+        precisao_metros: atualizado.precisaoMetros ?? null, utm_zona: atualizado.utmZona,
+        utm_hemisferio: atualizado.utmHemisferio, utm_easting: atualizado.utmEasting,
+        utm_northing: atualizado.utmNorthing, referencia_geodesica: atualizado.referenciaGeodesica,
+      },
+      p_fotos_novas: enviadas,
+      p_fotos_removidas: [...fotosOriginais].filter(id => !fotosAtuais.has(id)),
+    });
+    if (resultado.error?.code === 'PDC01') throw new Error('O tipo do registro é usado no histórico e precisa ser mantido.');
+    if (resultado.error?.code === 'PDC02') throw new Error('O banco ainda bloqueia a remoção de fotos usadas em relatórios. Solicite a atualização do sistema para concluir esta edição.');
+    const versao = confirmarLinha(resultado, 'editar o registro de campo');
+    if (typeof versao !== 'number') throw new Error('O Supabase não confirmou a versão atualizada do registro.');
+    return versao;
   },
   async salvar(r: RegistroCampo, conexao: ConexaoRegistro) {
     const { banco, usuarioId } = conexao;
@@ -262,22 +249,17 @@ export const RegistroCampoSupabaseRepository = {
     conferirOperacao(anterior.error, 'confirmar o registro de campo');
     if (anterior.data) return;
     const enviadas: Awaited<ReturnType<typeof enviarFoto>>[] = [];
-    try {
-      for (const foto of r.fotos ?? []) enviadas.push(await enviarFoto(foto, conexao));
-      confirmarLinha(await banco.rpc('delta_cortex_salvar_registro', {
-        p_registro: {
-          id: r.id, projeto_id: r.projetoId, visita_origem_id: r.visitaId, tipo: r.tipo, meio_ambiental: r.meio,
-          descricao: r.descricao, gravidade: r.gravidade ?? null, latitude: r.latitude, longitude: r.longitude,
-          precisao_metros: r.precisaoMetros ?? null, utm_zona: r.utmZona, utm_hemisferio: r.utmHemisferio,
-          utm_easting: r.utmEasting, utm_northing: r.utmNorthing, referencia_geodesica: r.referenciaGeodesica,
-          registrado_em: r.registradoEm,
-        },
-        p_fotografias: enviadas,
-      }), 'salvar o registro de campo');
-    } catch (erro) {
-      await Promise.allSettled(enviadas.map(f => removerEnvioPendente(BUCKET_VISITAS, f.storage_path, banco)));
-      throw erro;
-    }
+    for (const foto of r.fotos ?? []) enviadas.push(await enviarFoto(foto, r.visitaId, conexao));
+    confirmarLinha(await banco.rpc('delta_cortex_salvar_registro', {
+      p_registro: {
+        id: r.id, projeto_id: r.projetoId, visita_origem_id: r.visitaId, tipo: r.tipo, meio_ambiental: r.meio,
+        descricao: r.descricao, gravidade: r.gravidade ?? null, latitude: r.latitude, longitude: r.longitude,
+        precisao_metros: r.precisaoMetros ?? null, utm_zona: r.utmZona, utm_hemisferio: r.utmHemisferio,
+        utm_easting: r.utmEasting, utm_northing: r.utmNorthing, referencia_geodesica: r.referenciaGeodesica,
+        registrado_em: r.registradoEm,
+      },
+      p_fotografias: enviadas,
+    }), 'salvar o registro de campo');
   },
 };
 
