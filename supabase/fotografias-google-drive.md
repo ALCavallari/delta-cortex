@@ -42,6 +42,9 @@ versionar esse arquivo. Não colocar o JSON da conta de serviço no repositório
 
 - Autenticação, perfis, troca obrigatória de senha e escopo por projeto são revalidados
   no servidor. A consulta da foto passa pelo RLS antes de acessar o vínculo privado.
+- A migração consulta as tabelas de origem usando a sessão do administrador e seus
+  grants/RLS existentes. A chave de serviço acessa somente os vínculos auxiliares e
+  o Storage; não é necessário ampliar suas permissões sobre as tabelas de origem.
 - As tabelas auxiliares têm RLS ativo e nenhum grant para anon/authenticated. Apenas
   o servidor acessa os IDs do Drive, as sessões de upload e as reservas de pastas.
 - O JWT fixado pela fila offline é validado no servidor, mantendo a autoria durante envios.

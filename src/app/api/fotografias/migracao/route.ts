@@ -8,15 +8,20 @@ const BUCKET = 'delta-cortex-visitas-sistematicas';
 
 export async function GET(request: Request) {
   try {
-    await acessoFotos(request, false, true);
+    const acesso = await acessoFotos(request, false, true);
     const cursor = new URL(request.url).searchParams.get('cursor');
     if (cursor && !idFotoValido(cursor)) throw new ErroFotos('Cursor inválido.');
     const banco = bancoFotosServidor();
-    let q = banco.from('visitas_sistematicas_fotografias').select('id,nome_arquivo,tamanho_bytes,storage_path')
+    // A origem usa os grants/RLS já existentes para o administrador autenticado.
+    // A chave de serviço fica restrita aos vínculos privados e ao Storage.
+    let q = acesso.banco.from('visitas_sistematicas_fotografias').select('id,nome_arquivo,tamanho_bytes,storage_path')
       .eq('storage_bucket', BUCKET).order('id').limit(100);
     if (cursor) q = q.gt('id', cursor);
     const fotos = await q;
-    if (fotos.error) throw new ErroFotos('Não foi possível consultar as fotografias para migração.', 503);
+    if (fotos.error) {
+      const codigo = /^[A-Z0-9]{5,12}$/.test(fotos.error.code ?? '') ? ` Código: ${fotos.error.code}.` : '';
+      throw new ErroFotos(`Não foi possível consultar as fotografias para migração.${codigo}`, 503);
+    }
     const linhas = fotos.data ?? [];
     const mapas = linhas.length ? await banco.from(TABELA_DRIVE).select('storage_path,confirmado_em,origem_supabase,original_removido_em')
       .in('storage_path', linhas.map(f => f.storage_path)) : { data: [], error: null };
@@ -38,7 +43,7 @@ export async function POST(request: Request) {
     if (!idFotoValido(id) || !['copiar','liberar'].includes(acao)) throw new ErroFotos('Solicitação inválida.');
     const banco = bancoFotosServidor();
     // Inclui fotos logicamente excluídas: seus arquivos e referências históricas são preservados.
-    const original = await banco.from('visitas_sistematicas_fotografias').select('*').eq('id', id).single();
+    const original = await acesso.banco.from('visitas_sistematicas_fotografias').select('*').eq('id', id).single();
     const foto = original.data;
     if (original.error || !foto || foto.storage_bucket !== BUCKET || foto.tamanho_bytes > LIMITE_FOTO) throw new ErroFotos('Fotografia de origem indisponível.', 404);
     const mapa = await banco.from(TABELA_DRIVE).select('*').eq('storage_path', foto.storage_path).maybeSingle<EnvioFotoDrive>();
@@ -73,7 +78,7 @@ export async function POST(request: Request) {
       await conferirArquivoDrive(mapa.data.drive_file_id, mapa.data.tamanho_bytes, mapa.data.tipo_mime, mapa.data.sha256);
       return Response.json({ ok: true }, { headers: { 'Cache-Control': 'private, no-store' } });
     }
-    const origem = await banco.from('visitas_sistematicas').select('projeto_id').eq('id', foto.visita_id).single();
+    const origem = await acesso.banco.from('visitas_sistematicas').select('projeto_id').eq('id', foto.visita_id).single();
     if (origem.error || !origem.data) throw new ErroFotos('Projeto da fotografia indisponível.', 409);
     const arquivo = await banco.storage.from(BUCKET).download(foto.storage_path);
     if (arquivo.error || !arquivo.data) throw new ErroFotos('Não foi possível baixar a fotografia original para migração.', 503);

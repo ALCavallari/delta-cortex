@@ -154,7 +154,7 @@ test('liberação de espaço é bloqueada se a cópia no Drive ou o original div
       }) },
     };
     const rota = carregar('src/app/api/fotografias/migracao/route.ts', {
-      '@/lib/google-drive/acesso': { acessoFotos: async (_r,_e,admin) => { assert(admin); return {}; },
+      '@/lib/google-drive/acesso': { acessoFotos: async (_r,_e,admin) => { assert(admin); return { banco }; },
         bancoFotosServidor: () => banco, idFotoValido: () => true, respostaErroFotos: e => Response.json({}, { status: e.status }) },
       '@/lib/google-drive/drive': { ...drive, conferirArquivoDrive: async () => { if (!copiaIntegra) throw new drive.ErroFotos('Cópia divergente',409); } },
       '@/lib/google-drive/envios': {},
@@ -162,6 +162,31 @@ test('liberação de espaço é bloqueada se a cópia no Drive ou o original div
     const r = await rota.POST(new Request('https://delta.invalid/api/fotografias/migracao', { method: 'POST', body: JSON.stringify({ id: 'f', acao: 'liberar' }) }));
     assert.equal(r.status, 409); assert.equal(removeu, false);
   }
+});
+
+test('migração lista fotos com a sessão do administrador mesmo sem grant da chave de serviço na origem', async () => {
+  const consultas = [];
+  const origem = { from: tabela => {
+    consultas.push(`administrador:${tabela}`);
+    assert.equal(tabela, 'visitas_sistematicas_fotografias');
+    return consulta([{ id: 'foto-antiga', nome_arquivo: 'foto.jpeg', tamanho_bytes: 4, storage_path: 'v/fotografias/foto-antiga/arquivo' }]);
+  }};
+  const privado = { from: tabela => {
+    consultas.push(`servico:${tabela}`);
+    assert.equal(tabela, 'fotografias_drive_arquivos', 'Chave de serviço não deve consultar a tabela de origem');
+    return consulta([]);
+  }};
+  const rota = carregar('src/app/api/fotografias/migracao/route.ts', {
+    '@/lib/google-drive/acesso': { acessoFotos: async (_r,_e,admin) => { assert(admin); return { banco: origem }; },
+      bancoFotosServidor: () => privado, idFotoValido: () => true, respostaErroFotos: e => { throw e; } },
+    '@/lib/google-drive/drive': driveBase(), '@/lib/google-drive/envios': {},
+  });
+  const resposta = await rota.GET(new Request('https://delta.invalid/api/fotografias/migracao'));
+  const json = await resposta.json();
+  assert.equal(resposta.status, 200);
+  assert.equal(json.itens[0].id, 'foto-antiga');
+  assert.equal(json.itens[0].migrada, false);
+  assert.deepEqual(consultas, ['administrador:visitas_sistematicas_fotografias','servico:fotografias_drive_arquivos']);
 });
 
 test('migration PostgreSQL: preserva originais e protege mapas/arquivos contra acesso indevido', { skip: !process.env.DELTA_PGLITE_MODULE }, async () => {
@@ -202,6 +227,9 @@ test('migration PostgreSQL: preserva originais e protege mapas/arquivos contra a
     await assert.rejects(banco.exec("insert into visitas_sistematicas_fotografias values('outra','r','v','v/fotografias/nova/drive','delta-cortex-visitas-sistematicas',4,'image/jpeg')"));
     await banco.exec('reset role; set role service_role;');
     assert.equal((await banco.query('select count(*)::int n from fotografias_drive_arquivos')).rows[0].n, 1);
+    await assert.rejects(banco.query('select * from visitas_sistematicas_fotografias'), 'BYPASSRLS não substitui o grant SELECT');
+    await banco.exec('reset role; set role authenticated;');
+    assert.equal((await banco.query('select count(*)::int n from visitas_sistematicas_fotografias')).rows[0].n, 2);
     await banco.exec("reset role; delete from auth.users where id='00000000-0000-0000-0000-000000000001'");
     assert.equal((await banco.query('select autor_id from fotografias_drive_arquivos')).rows[0].autor_id, null);
   } finally { await banco.close(); }
