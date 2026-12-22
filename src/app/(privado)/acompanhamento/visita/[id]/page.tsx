@@ -34,6 +34,7 @@ import {
 } from '@/services/repositoriosOperacionais';
 import type { RelatorioListado } from '@/services/campoSupabase';
 import { useFieldworkExitGuard } from '@/hooks/useFieldworkExitGuard';
+import { useFieldworkRefreshGuard } from '@/hooks/useFieldworkRefreshGuard';
 import { useGeolocation } from '@/hooks/useGeolocation';
 import { FieldRecordModal } from '@/components/FieldRecordModal';
 import { CamposFiltrosMapa, MapFilterToolbar } from '@/components/Map/MapFilterToolbar';
@@ -69,6 +70,7 @@ function observarConexao(atualizar: () => void) {
 }
 
 function VisitaOperacionalContent() {
+  useFieldworkRefreshGuard();
   const router = useRouter();
   const perfil = usePerfil();
   const usuarioId = useUsuarioId();
