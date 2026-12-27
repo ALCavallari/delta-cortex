@@ -9,7 +9,6 @@ import { FotografiasCampoRepository } from '@/services/fotografiasCampo';
 import { baixarZipPeloNavegador, criarZipFotografias, nomeZipFotografias, type JanelaSalvarFotografias } from '@/services/fotografiasDownload';
 import { agruparFotografiasPorVisita, validarPeriodoFotografias } from '@/services/fotografiasConsulta';
 import { PastaFotografiasCampo } from './PastaFotografiasCampo';
-import { MigracaoFotografiasDrive } from './MigracaoFotografiasDrive';
 
 const campo = 'w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm';
 const botao = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50';
@@ -130,7 +129,6 @@ export function FotografiasCampo({ projetos, clientes, visitas, carregando }: {
 
   return <section className="space-y-4" aria-labelledby="titulo-fotografias-campo">
     <div><h1 id="titulo-fotografias-campo" className="text-2xl font-bold text-[#333436]">Fotografias</h1><p className="mt-1 text-sm text-slate-500">Consulte e baixe as fotografias por empreendimento e visita.</p></div>
-    <MigracaoFotografiasDrive />
     <fieldset disabled={carregando || ocupado} className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:grid-cols-2 lg:grid-cols-[1.5fr_1.3fr_1fr_1fr_auto]">
       <label className="space-y-1 text-xs font-semibold text-slate-600">Empreendimento<select className={campo} value={projetoId} onChange={e => {
         setProjetoId(e.target.value); setVisitaId(''); limparSelecao(); setDados(undefined); setCarregandoFotos(!!e.target.value);
