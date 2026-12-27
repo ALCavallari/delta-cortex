@@ -8,11 +8,16 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     const { id } = await context.params;
     if (!idFotoValido(id)) throw new ErroFotos('Fotografia inválida.');
     // O cliente nunca escolhe o fileId do Google. O vínculo é consultado após RLS.
+    // Não filtrar o registro pai: a visita também carrega o histórico de excluídos,
+    // cujas fotografias ativas continuam autorizadas pelas políticas do projeto.
     const { data: foto, error } = await banco.from('visitas_sistematicas_fotografias')
-      .select('storage_bucket,storage_path,tipo_mime,visitas_sistematicas_registros!inner(id,excluido_em,visitas_sistematicas!inner(id,excluido_em))')
-      .eq('id', id).is('excluido_em', null).is('visitas_sistematicas_registros.excluido_em', null)
-      .is('visitas_sistematicas_registros.visitas_sistematicas.excluido_em', null).maybeSingle();
-    if (error || !foto) throw new ErroFotos('Fotografia indisponível para sua conta.', 404);
+      .select('storage_bucket,storage_path,tipo_mime')
+      .eq('id', id).is('excluido_em', null).maybeSingle();
+    if (error) {
+      const codigo = /^[A-Z0-9]{5,12}$/.test(error.code ?? '') ? ` Código: ${error.code}.` : '';
+      throw new ErroFotos(`Não foi possível consultar a fotografia.${codigo}`, 503);
+    }
+    if (!foto) throw new ErroFotos('Fotografia indisponível para sua conta.', 404);
     const vinculo = await bancoFotosServidor().from(TABELA_DRIVE).select('drive_file_id,confirmado_em')
       .eq('storage_path', foto.storage_path).maybeSingle();
     if (vinculo.error) throw new ErroFotos('Aplique a migration das fotografias no Google Drive.', 503);

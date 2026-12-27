@@ -140,6 +140,48 @@ test('RLS negando a fotografia impede consulta privilegiada e download no Drive'
   assert.equal(privilegiado, false);
 });
 
+test('técnico autorizado lê foto migrada de registro excluído sem bloquear a abertura da visita', async () => {
+  let verificouRLS = false;
+  let consultouDrive = false;
+  const foto = { storage_bucket: 'delta-cortex-visitas-sistematicas', storage_path: 'v/fotografias/f/original', tipo_mime: 'image/jpeg' };
+  const q = consulta(foto);
+  q.select = campos => {
+    assert.equal(campos.includes('!inner'), false, 'Não deve excluir fotos autorizadas pelo estado de exclusão do registro pai');
+    return q;
+  };
+  q.is = (coluna,valor) => { assert.equal(coluna, 'excluido_em'); assert.equal(valor, null); return q; };
+  q.maybeSingle = () => { verificouRLS = true; return { data: foto, error: null }; };
+  const rota = carregar('src/app/api/fotografias/[id]/route.ts', {
+    '@/lib/google-drive/acesso': { acessoFotos: async () => ({ perfil: 'tecnico', banco: { from: () => q } }),
+      bancoFotosServidor: () => { assert(verificouRLS); return { from: () => consulta({ drive_file_id: 'foto-drive', confirmado_em: '2026-12-01' }) }; },
+      idFotoValido: () => true, respostaErroFotos: e => { throw e; } },
+    '@/lib/google-drive/drive': { ...driveBase(), baixarDrive: async id => {
+      assert.equal(id, 'foto-drive'); consultouDrive = true;
+      return new Response(Uint8Array.from([255,216,255,0]));
+    } },
+  });
+  const resposta = await rota.GET(new Request('https://delta.invalid/api/fotografias/f'), { params: Promise.resolve({ id: 'f' }) });
+  assert.equal(resposta.status, 200); assert(consultouDrive);
+  assert.equal((await resposta.arrayBuffer()).byteLength, 4);
+  const historico = carregar('src/services/fieldHistory.ts');
+  const registros = [{ id: 'excluido', deletedAt: '2026-12-01', visitaId: 'v' }, { id: 'ativo', visitaId: 'v' }];
+  const visiveis = historico.registrosNoMapa(registros, { id: 'v', criadoEm: '2026-12-02' });
+  assert.deepEqual(Array.from(visiveis, r => r.id), ['ativo'], 'A correção do acesso à foto não reapresenta o registro excluído no mapa');
+});
+
+test('erro na consulta da foto não é apresentado como falta de permissão do técnico', async () => {
+  const rota = carregar('src/app/api/fotografias/[id]/route.ts', {
+    '@/lib/google-drive/acesso': { acessoFotos: async () => ({ banco: { from: () => consulta(null, { code: 'PGRST201', message: 'detalhe interno' }) } }),
+      bancoFotosServidor: () => { throw new Error('Não deve acessar os vínculos privados'); },
+      idFotoValido: () => true, respostaErroFotos: e => Response.json({ erro: e.message }, { status: e.status }) },
+    '@/lib/google-drive/drive': driveBase(),
+  });
+  const resposta = await rota.GET(new Request('https://delta.invalid/api/fotografias/f'), { params: Promise.resolve({ id: 'f' }) });
+  assert.equal(resposta.status, 503);
+  const data = await resposta.json();
+  assert(data.erro.includes('PGRST201')); assert(!data.erro.includes('detalhe interno'));
+});
+
 test('liberação de espaço é bloqueada se a cópia no Drive ou o original divergirem', async () => {
   for (const copiaIntegra of [false, true]) {
     let removeu = false;
