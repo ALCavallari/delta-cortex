@@ -5,6 +5,7 @@ import { usePerfil } from '@/components/auth/PerfilContext';
 import { requisitarFotografias } from '@/services/fotografiasArmazenamento';
 
 type Item = { id: string; nome: string; tamanho: number; migrada: boolean; podeLiberar: boolean };
+type Pasta = { tipo: 'projeto' | 'visita'; id: string };
 export function MigracaoFotografiasDrive() {
   const perfil = usePerfil();
   const [ocupado, setOcupado] = useState(false);
@@ -15,7 +16,7 @@ export function MigracaoFotografiasDrive() {
   useEffect(() => () => { parar.current = true; }, []);
   if (perfil !== 'admin') return null;
 
-  async function executar(acao: 'verificar' | 'copiar' | 'liberar') {
+  async function executar(acao: 'verificar' | 'copiar' | 'liberar' | 'organizar') {
     if (operando.current) return;
     if (acao === 'liberar' && !window.confirm('Deseja liberar o espaço das fotografias já migradas no Supabase? Cada cópia no Drive será verificada novamente antes da remoção do arquivo original. Os registros e relatórios serão preservados.')) return;
     operando.current = true; parar.current = false;
@@ -23,6 +24,28 @@ export function MigracaoFotografiasDrive() {
     try {
       const verificacao = await (await requisitarFotografias('/api/fotografias/configuracao')).json();
       if (acao === 'verificar') { setMensagem(verificacao.mensagem); return; }
+      if (acao === 'organizar') {
+        const pastas: Pasta[] = []; let cursor: string | null = null;
+        do {
+          if (parar.current) break;
+          const pagina: { itens: Pasta[]; proximo: string | null } = await (await requisitarFotografias(`/api/fotografias/pastas${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`)).json();
+          pastas.push(...pagina.itens); cursor = pagina.proximo;
+        } while (cursor);
+        let concluidas = 0; let falhas = 0;
+        for (const pasta of pastas) {
+          if (parar.current) break;
+          setMensagem(`Atualizando nomes: ${concluidas + falhas + 1} de ${pastas.length} pastas.`);
+          try {
+            await requisitarFotografias('/api/fotografias/pastas', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(pasta) });
+            concluidas++;
+          } catch (erro) {
+            falhas++;
+            setErros(atuais => [...atuais, `${pasta.id}: ${erro instanceof Error ? erro.message : 'Não foi possível atualizar o nome da pasta.'}`]);
+          }
+        }
+        setMensagem(`${parar.current ? 'Operação interrompida após a pasta atual.' : 'Nomes atualizados.'} ${concluidas} pasta(s) conferida(s). ${falhas} falha(s). As fotos e seus vínculos foram preservados.`);
+        return;
+      }
       const itens: Item[] = []; let cursor: string | null = null;
       do {
         if (parar.current) break;
@@ -55,8 +78,9 @@ export function MigracaoFotografiasDrive() {
       <div className="flex flex-wrap gap-2">
         <button type="button" disabled={ocupado} className={botao} onClick={() => void executar('verificar')}>Verificar conexão</button>
         <button type="button" disabled={ocupado} className={botao} onClick={() => void executar('copiar')}>Migrar fotos existentes</button>
+        <button type="button" disabled={ocupado} className={botao} onClick={() => void executar('organizar')}>Atualizar nomes das pastas existentes</button>
         <button type="button" disabled={ocupado} className={botao} onClick={() => void executar('liberar')}>Liberar espaço no Supabase</button>
-        {ocupado && <button type="button" className={botao} onClick={() => { parar.current = true; }}>Interromper após esta foto</button>}
+        {ocupado && <button type="button" className={botao} onClick={() => { parar.current = true; }}>Interromper após o item atual</button>}
       </div>
       {mensagem && <p role="status" className="text-sm text-slate-600">{mensagem}</p>}
       {!!erros.length && <ul role="alert" className="max-h-48 overflow-y-auto space-y-1 text-xs text-red-700">{erros.map((erro,i) => <li key={i}>{erro}</li>)}</ul>}

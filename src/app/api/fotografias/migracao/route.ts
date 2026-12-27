@@ -91,11 +91,11 @@ export async function POST(request: Request) {
       hash, path: foto.storage_path, migracao: true,
     });
     if (envio.sha256 !== hash) throw new ErroFotos('O original foi alterado durante a migração. Nenhum arquivo foi removido.', 409);
-    let estado = await estadoEnvio(envio);
+    let estado = await estadoEnvio(envio, acesso.banco);
     while (!estado.concluido) {
       const atual = await banco.from(TABELA_DRIVE).select('*').eq('storage_path', envio.storage_path).single<EnvioFotoDrive>();
       if (atual.error || !atual.data) throw new ErroFotos('O servidor não confirmou o envio da migração.', 503);
-      estado = await enviarBloco(atual.data, estado.offset, bytes.subarray(estado.offset, Math.min(estado.offset + TAMANHO_BLOCO, bytes.length)));
+      estado = await enviarBloco(atual.data, estado.offset, bytes.subarray(estado.offset, Math.min(estado.offset + TAMANHO_BLOCO, bytes.length)), acesso.banco);
     }
     return Response.json({ ok: true }, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (erro) { return respostaErroFotos(erro); }

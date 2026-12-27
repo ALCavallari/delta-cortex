@@ -13,7 +13,8 @@ function carregar(arquivo, dependencias = {}, globals = {}) {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText, { exports, Buffer, Blob, Response, Request, Headers, URL, URLSearchParams, AbortSignal,
     Uint8Array, TextEncoder, crypto: crypto.webcrypto, process: { env: {} },
-    require: nome => nome === 'server-only' ? {} : nome in dependencias ? dependencias[nome] : require(nome), ...globals });
+    require: nome => nome === 'server-only' ? {} : nome in dependencias ? dependencias[nome] :
+      nome === './pastas' ? carregar('src/lib/google-drive/pastas.ts', dependencias, globals) : require(nome), ...globals });
   return exports;
 }
 function consulta(data, error = null) {
@@ -22,6 +23,77 @@ function consulta(data, error = null) {
   return q;
 }
 function driveBase(globals = {}) { return carregar('src/lib/google-drive/drive.ts', {}, globals); }
+
+test('nomes de pastas preservam o projeto e usam a data civil do trabalho em AAAA_MM_DD', () => {
+  const pastas = carregar('src/lib/google-drive/pastas.ts', { './acesso': {}, './drive': driveBase() });
+  assert.equal(pastas.nomePastaProjeto(' PCH São Jerônimo '), 'PCH São Jerônimo');
+  assert.equal(pastas.nomePastaData('2026-01-02'), '2026_01_02');
+  assert.equal(pastas.nomePastaData('2024-02-29'), '2024_02_29');
+  for (const data of ['2026-02-29','2026-02-30','2026-13-01','2026-01-02T00:00:00Z','']) assert.throws(() => pastas.nomePastaData(data));
+  assert.throws(() => pastas.nomePastaProjeto(' '));
+});
+
+test('atualiza pastas existentes pelo mesmo ID e consulta nomes/datas com a sessão autorizada', async () => {
+  const renomeadas = [];
+  const origem = { from: tabela => {
+    assert(['projetos','visitas_sistematicas'].includes(tabela));
+    return consulta(tabela === 'projetos' ? { nome: 'PCH São Jerônimo' } : { projeto_id: 'p', data_visita: '2026-01-02' });
+  }};
+  const servidor = { from: tabela => {
+    assert.equal(tabela, 'fotografias_drive_pastas');
+    const q = consulta(null);
+    q.eq = (_coluna,chave) => { q.data = { drive_folder_id: chave === 'root/projeto/p' ? 'mesmo-projeto-id' : 'mesma-visita-id' }; return q; };
+    return q;
+  }};
+  const pastas = carregar('src/lib/google-drive/pastas.ts', {
+    './acesso': { bancoFotosServidor: () => servidor },
+    './drive': { ...driveBase(), configuracaoDrive: () => ({ pasta: 'root' }), renomearPastaDrive: async (...dados) => renomeadas.push(dados) },
+  });
+  await pastas.atualizarPastaExistente(origem, 'projeto', 'p');
+  await pastas.atualizarPastaExistente(origem, 'visita', 'v');
+  assert.deepEqual(renomeadas, [['mesmo-projeto-id','PCH São Jerônimo','root'],['mesma-visita-id','2026_01_02','mesmo-projeto-id']]);
+});
+
+test('pasta já criada é renomeada sem mudar o pai, trocar IDs ou mover arquivos', async () => {
+  const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const env = { GOOGLE_SERVICE_ACCOUNT_JSON: JSON.stringify({ type: 'service_account', client_email: 'teste@example.invalid',
+    private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }) }), GOOGLE_DRIVE_ROOT_FOLDER_ID: 'root' };
+  let nome = 'id-antigo'; let patches = 0;
+  const drive = driveBase({ process: { env }, fetch: async (url, init) => {
+    if (String(url).includes('oauth2.googleapis.com')) return Response.json({ access_token: 'token-simulado', expires_in: 3600 });
+    if (init.method === 'POST') {
+      assert.equal(JSON.parse(init.body).id, 'id-fixo');
+      return new Response(null, { status: 409 });
+    }
+    if (init.method === 'PATCH') {
+      assert(String(url).includes('/files/id-fixo?'));
+      assert.deepEqual(JSON.parse(init.body), { name: 'Projeto Real' });
+      nome = JSON.parse(init.body).name; patches++;
+      return Response.json({ id: 'id-fixo', name: nome });
+    }
+    return Response.json({ id: 'id-fixo', name: nome, mimeType: 'application/vnd.google-apps.folder', parents: ['root'] });
+  }});
+  await drive.criarPastaDrive('id-fixo','Projeto Real','root');
+  await drive.criarPastaDrive('id-fixo','Projeto Real','root');
+  assert.equal(patches, 1, 'Reexecutar a organização é idempotente');
+});
+
+test('organização de pastas só aceita administrador e não recebe IDs externos do navegador', async () => {
+  let organizou = false;
+  const origem = {};
+  const rota = carregar('src/app/api/fotografias/pastas/route.ts', {
+    '@/lib/google-drive/acesso': { acessoFotos: async (_r,escrita,admin) => { assert(escrita); assert(admin); return { banco: origem }; },
+      idFotoValido: v => typeof v === 'string' && /^[\w-]+$/.test(v), respostaErroFotos: e => { throw e; } },
+    '@/lib/google-drive/drive': { ...driveBase(), conferirPastaDrive: async () => {} },
+    '@/lib/google-drive/pastas': { atualizarPastaExistente: async (banco,tipo,id) => {
+      assert.equal(banco, origem); assert.equal(tipo, 'visita'); assert.equal(id, 'v'); organizou = true; return '2026_01_02';
+    } },
+  });
+  const resposta = await rota.POST(new Request('https://delta.invalid/api/fotografias/pastas', { method: 'POST', body: JSON.stringify({
+    tipo: 'visita', id: 'v', nome: 'nome-forjado', drive_folder_id: 'externo', pai: 'outro-drive',
+  }) }));
+  assert.equal(resposta.status, 200); assert(organizou);
+});
 
 test('configuração ausente bloqueia o Drive e não expõe credenciais', () => {
   const drive = driveBase();

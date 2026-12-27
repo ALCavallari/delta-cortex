@@ -24,6 +24,6 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
     } finally { await leitor.cancel().catch(() => {}); }
     const bytes = new Uint8Array(tamanho); let posicao = 0;
     for (const parte of partes) { bytes.set(parte, posicao); posicao += parte.byteLength; }
-    return Response.json(await enviarBloco(envio, Number(inicio), bytes), { headers: { 'Cache-Control': 'private, no-store' } });
+    return Response.json(await enviarBloco(envio, Number(inicio), bytes, acesso.banco), { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (erro) { return respostaErroFotos(erro); }
 }

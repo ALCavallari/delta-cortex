@@ -17,6 +17,6 @@ export async function POST(request: Request) {
     const envio = await criarEnvio({ fotoId: d.fotoId, registroId: d.registroId, visitaId: d.visitaId,
       operacionalId: d.operacionalId, tamanho: d.tamanho, tipo: d.tipo, hash: d.hash,
       projetoId, usuarioId: acesso.usuarioId });
-    return Response.json(await estadoEnvio(envio), { headers: { 'Cache-Control': 'private, no-store' } });
+    return Response.json(await estadoEnvio(envio, acesso.banco), { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (erro) { return respostaErroFotos(erro); }
 }

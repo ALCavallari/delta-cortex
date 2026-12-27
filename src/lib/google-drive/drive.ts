@@ -58,11 +58,11 @@ export async function solicitarDrive(url: string, init: RequestInit = {}) {
 }
 
 export interface ArquivoDrive {
-  id: string; mimeType: string; size?: string; sha256Checksum?: string; driveId?: string;
+  id: string; name?: string; mimeType: string; size?: string; sha256Checksum?: string; driveId?: string;
   trashed?: boolean; parents?: string[]; capabilities?: { canAddChildren?: boolean };
 }
 export async function metadadosDrive(id: string): Promise<ArquivoDrive | null> {
-  const resposta = await solicitarDrive(`${API}/files/${encodeURIComponent(id)}?supportsAllDrives=true&fields=id,mimeType,size,sha256Checksum,driveId,trashed,parents,capabilities(canAddChildren)`);
+  const resposta = await solicitarDrive(`${API}/files/${encodeURIComponent(id)}?supportsAllDrives=true&fields=id,name,mimeType,size,sha256Checksum,driveId,trashed,parents,capabilities(canAddChildren)`);
   if (resposta.status === 404) return null;
   if (!resposta.ok) throw new ErroFotos('Não foi possível consultar o arquivo privado no Drive.', 503);
   return resposta.json();
@@ -89,9 +89,18 @@ export async function criarPastaDrive(id: string, nome: string, pai: string) {
   });
   if (!resposta.ok && resposta.status !== 409) throw new ErroFotos('Não foi possível criar a pasta das fotografias.', 503);
   if (resposta.status === 409) {
-    const pasta = await metadadosDrive(id);
-    if (!pasta || pasta.mimeType !== 'application/vnd.google-apps.folder' || !pasta.parents?.includes(pai)) throw new ErroFotos('Pasta do Drive inconsistente.', 503);
+    await renomearPastaDrive(id, nome, pai);
   }
+}
+export async function renomearPastaDrive(id: string, nome: string, pai: string) {
+  const pasta = await metadadosDrive(id);
+  if (!pasta || pasta.trashed || pasta.mimeType !== 'application/vnd.google-apps.folder' || !pasta.parents?.includes(pai)) throw new ErroFotos('Pasta do Drive inconsistente.', 503);
+  if (pasta.name === nome) return;
+  // Altera somente o nome: mantém ID, pais, arquivos e permissões existentes.
+  const resposta = await solicitarDrive(`${API}/files/${encodeURIComponent(id)}?supportsAllDrives=true&fields=id,name`, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: nome }),
+  });
+  if (!resposta.ok) throw new ErroFotos('Não foi possível atualizar o nome da pasta no Drive.', 503);
 }
 export async function iniciarEnvioDrive(id: string, nome: string, pasta: string, tipo: string, tamanho: number) {
   const resposta = await solicitarDrive(`https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,size,sha256Checksum`, {

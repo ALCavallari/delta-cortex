@@ -55,8 +55,14 @@ versionar esse arquivo. Não colocar o JSON da conta de serviço no repositório
   Fotografias mantém filtros, miniaturas, agrupamento por visita e ZIP.
 - Uploads e downloads passam pelas funções da Vercel: o tráfego continua sujeito
   aos limites e ao consumo do plano da Vercel e às quotas da API do Google Drive.
-- Google Drive usa pastas com os IDs estáveis de projeto e visita. Reservas de IDs
-  previnem pastas/arquivos duplicados em tentativas simultâneas.
+- As pastas principais usam o nome cadastrado do projeto; cada subpasta usa a data
+  do trabalho em `AAAA_MM_DD`, sem alteração de fuso horário. Cada visita conserva
+  sua pasta própria, inclusive quando dois trabalhos têm a mesma data.
+- IDs estáveis de projeto e visita continuam sendo as chaves internas. Reservas
+  de IDs previnem pastas/arquivos duplicados em tentativas simultâneas.
+- Para atualizar o acervo já migrado, o administrador usa **Atualizar nomes das
+  pastas existentes** no painel de armazenamento da aba Fotografias. A ação muda
+  somente os nomes; não move arquivos, não troca IDs e não modifica permissões.
 - Se o banco rejeitar um registro depois do envio, a cópia confirmada fica reservada
   para nova tentativa. Não há exclusão automática de arquivos órfãos.
 - Não remover as tabelas auxiliares nem reverter o código para uma versão que leia

@@ -2,6 +2,7 @@ import 'server-only';
 import { randomUUID } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { bancoFotosServidor } from './acesso';
+import { dadosPastaProjeto, dadosPastaVisita } from './pastas';
 import { ErroFotos, TABELA_DRIVE, TAMANHO_BLOCO, assinaturaImagem, conferirArquivoDrive,
   conferirPastaDrive, configuracaoDrive, criarPastaDrive, gerarIdDrive, iniciarEnvioDrive, metadadosDrive, solicitarDrive } from './drive';
 
@@ -42,11 +43,14 @@ async function pastaPersistente(chave: string, nome: string, pai: string) {
   await criarPastaDrive(data.drive_folder_id, nome, pai);
   return data.drive_folder_id as string;
 }
-async function pastaDaVisita(envio: EnvioFotoDrive) {
+async function pastaDaVisita(envio: EnvioFotoDrive, bancoOrigem: SupabaseClient) {
   await conferirPastaDrive();
   if (envio.pasta_raiz !== configuracaoDrive().pasta) throw new ErroFotos('A pasta de destino mudou. Revise a configuração antes de retomar o envio.', 409);
-  const projeto = await pastaPersistente(`${envio.pasta_raiz}/projeto/${envio.projeto_id}`, envio.projeto_id, envio.pasta_raiz);
-  return pastaPersistente(`${envio.pasta_raiz}/visita/${envio.visita_id}`, envio.visita_id, projeto);
+  const visita = await dadosPastaVisita(bancoOrigem, envio.visita_id);
+  if (visita.projetoId !== envio.projeto_id) throw new ErroFotos('O trabalho não pertence ao projeto das fotografias.', 409);
+  const nomeProjeto = await dadosPastaProjeto(bancoOrigem, envio.projeto_id);
+  const projeto = await pastaPersistente(`${envio.pasta_raiz}/projeto/${envio.projeto_id}`, nomeProjeto, envio.pasta_raiz);
+  return pastaPersistente(`${envio.pasta_raiz}/visita/${envio.visita_id}`, visita.nome, projeto);
 }
 export async function obterEnvio(id: string, usuarioId: string) {
   const { data, error } = await bancoFotosServidor().from(TABELA_DRIVE).select('*').eq('upload_id', id).eq('autor_id', usuarioId).maybeSingle<EnvioFotoDrive>();
@@ -93,12 +97,12 @@ async function confirmar(envio: EnvioFotoDrive) {
   if (resultado.error || !resultado.data) throw new ErroFotos('O servidor ainda não confirmou a fotografia. Tente novamente.', 503);
   return { uploadId: envio.upload_id, offset: envio.tamanho_bytes, concluido: true, path: envio.storage_path };
 }
-export async function estadoEnvio(envio: EnvioFotoDrive): Promise<{ uploadId: string; offset: number; concluido: boolean; path: string }> {
+export async function estadoEnvio(envio: EnvioFotoDrive, bancoOrigem: SupabaseClient): Promise<{ uploadId: string; offset: number; concluido: boolean; path: string }> {
   if (envio.confirmado_em) return { uploadId: envio.upload_id, offset: envio.tamanho_bytes, concluido: true, path: envio.storage_path };
   const arquivo = await metadadosDrive(envio.drive_file_id);
   if (arquivo) return confirmar(envio);
   if (!envio.sessao_url) {
-    const pasta = await pastaDaVisita(envio);
+    const pasta = await pastaDaVisita(envio, bancoOrigem);
     const sessao = await iniciarEnvioDrive(envio.drive_file_id, `${envio.fotografia_id}.${envio.tipo_mime.split('/')[1]}`, pasta, envio.tipo_mime, envio.tamanho_bytes);
     const atualizar = await bancoFotosServidor().from(TABELA_DRIVE).update({ sessao_url: sessao })
       .eq('upload_id', envio.upload_id).is('sessao_url', null).select('sessao_url');
@@ -119,8 +123,8 @@ export async function estadoEnvio(envio: EnvioFotoDrive): Promise<{ uploadId: st
   if (!Number.isSafeInteger(offset) || offset > envio.tamanho_bytes) throw new ErroFotos('Progresso de envio inconsistente.', 503);
   return { uploadId: envio.upload_id, offset, concluido: false, path: envio.storage_path };
 }
-export async function enviarBloco(envio: EnvioFotoDrive, offset: number, bytes: Uint8Array) {
-  if (!envio.sessao_url || envio.confirmado_em) return estadoEnvio(envio);
+export async function enviarBloco(envio: EnvioFotoDrive, offset: number, bytes: Uint8Array, bancoOrigem: SupabaseClient) {
+  if (!envio.sessao_url || envio.confirmado_em) return estadoEnvio(envio, bancoOrigem);
   if (!Number.isSafeInteger(offset) || offset < 0 || offset % (256 * 1024) !== 0 || !bytes.length || bytes.length > TAMANHO_BLOCO ||
     offset + bytes.length > envio.tamanho_bytes || (offset + bytes.length < envio.tamanho_bytes && bytes.length % (256 * 1024) !== 0)) throw new ErroFotos('Bloco da fotografia inválido.');
   if (offset === 0 && !assinaturaImagem(bytes, envio.tipo_mime)) throw new ErroFotos('O conteúdo do arquivo não corresponde a uma fotografia válida.');
